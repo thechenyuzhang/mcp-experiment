@@ -1,3 +1,9 @@
-/build
-/node_modules
+build/
+node_modules/
 client/.env
+
+# Local development files
+.DS_Store
+.env
+.env.local
+*.tsbuildinfo
