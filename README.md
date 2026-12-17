@@ -1,38 +1,35 @@
-# MCP over standard I/O · A weather tool pair
+# MCP over standard I/O · Two weather questions, two tool schemas
 
-A TypeScript client starts a local Model Context Protocol server and discovers its tools. The server exposes alerts by state and a forecast by coordinates. A model can select which tool to call.
+“Are there any alerts for California?” and “What will the weather be like at this point?” sound similar. One requires a state code. The other requires coordinates and an extra request to find the local forecast endpoint.
 
-## Trace one request
+I used this pair to study where a tool-using assistant can go wrong. A client can discover the right server, choose the wrong tool and still send perfectly valid arguments.
 
-“Are there any alerts for California?” and “What is the forecast at these coordinates?” need different inputs. The server exposes two small tools so the client can discover the distinction at runtime.
-
-| Tool | Input | Purpose |
+| User intent | Tool and example arguments | What the server checks |
 |---|---|---|
-| `get-alerts` | State code such as `CA` | Retrieve active alerts for that area |
-| `get-forecast` | Latitude and longitude | Look up the forecast for one point |
+| State alerts | `get-alerts` with `{"state":"CA"}` | A two-character string, uppercased for the request |
+| Forecast at a point | `get-forecast` with `{"latitude":37.77,"longitude":-122.42}` | Numeric coordinates within latitude and longitude bounds |
 
-The client launches the server as a child process and exchanges protocol messages through standard input and output. It lists the available tools before a model selects one. The server handles the weather request and returns the result. This boundary keeps the data-fetching logic in one place.
+## A request that passes validation but misses the point
 
-An easy way to break the exchange is to print debugging prose on the protocol stream. Direct diagnostics to standard error so the client only receives messages it can parse.
+Suppose the user asks for a forecast in California and the assistant calls `get-alerts` with `CA`. A valid alert response still leaves the forecast question unanswered. A better assistant would ask for a location precise enough to resolve to a point.
 
-## Implementation
+The [TypeScript client](client/index.ts) starts a child process through `StdioClientTransport`, lists the available tools and dispatches the model's choice. The [weather server](server/weather-server-typescript/src/index.ts) validates the arguments and makes the National Weather Service requests. The point lookup can fail even for well-formed coordinates outside the service area.
 
-Read [the client](client/index.ts) beside [the server](server/weather-server-typescript/src/index.ts). Follow `StdioClientTransport`, tool discovery and dispatch. The two directories have independent lockfiles. Build each from its own folder.
+For debugging I separate three observations. Did discovery return both names? Did the selected schema match the user's intent? Did the service return usable data? In particular, “no active alerts” and “failed to retrieve alerts data” are different outcomes. The model should preserve that distinction.
 
-After building, the client accepts `../server/weather-server-typescript/build/index.js` as its argument when run from `client`. Model use requires provider credentials and weather requests require network access. Reserve standard output for protocol traffic.
-
-## Run locally
+<details>
+<summary>Build both TypeScript projects and locate the client entry point</summary>
 
 ```sh
 (cd server/weather-server-typescript && npm ci && npm run build) && (cd client && npm ci && npm run build)
 ```
 
-## Prototype scope
+Each project has its own lockfile. From `client`, the live command is `node build/index.js ../server/weather-server-typescript/build/index.js`. Check the configured model version and provider access before running it. Live queries use external services and can incur charges.
+
+The server reserves standard output for protocol messages. Send its diagnostics to standard error so an extra log line cannot corrupt a message.
 
 The server declares `get-alerts` and `get-forecast`. Both TypeScript projects passed a local no-emit type check using their existing dependency trees. The build command is provided for setup. No external tool or model was called.
 
-## What to compare next
-
-First check whether both tools appear during discovery. Then separate a malformed argument from a weather-service failure. The former should be diagnosed at the tool boundary, while the latter requires information from the upstream request. A successful connection by itself says little about the freshness of the returned forecast.
+</details>
 
 [Chenyu Zhang](https://www.chenyuzhang.com/) · [More projects](https://www.chenyuzhang.com/#home)
